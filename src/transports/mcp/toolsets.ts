@@ -28,6 +28,8 @@ export const MINIMAL_TOOLS = [
   'find_name_days',
   'resolve_entity',
   'health_report',
+  'agent_bootstrap',
+  'agent_profiles',
 ] as const;
 
 /**

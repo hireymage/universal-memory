@@ -83,7 +83,8 @@ describe('MCP toolset profiles', () => {
     const standard = (await (await connect({ toolset: 'standard' })).listTools()).tools.map(tool => tool.name).sort();
     expect(standard).toEqual([...STANDARD_TOOLS].sort());
     expect(standard).not.toContain('apply_changeset');
-    expect(standard).not.toContain('agent_profiles');
+    expect(standard).toContain('agent_profiles');
+    expect(standard).toContain('agent_bootstrap');
     expect(standard).not.toContain('people');
     expect(standard).toEqual(expect.arrayContaining(['create_claim', 'create_relation', 'create_source', 'distill_next_chunk', 'resolve_entity']));
   });
