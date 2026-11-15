@@ -12,7 +12,7 @@ import { healthSummary } from '../../application/health-service.js';
 import type { ResponseMode } from '../../config/schema.js';
 import { slimAdvertisedSchema, type SchemaAdvertiseMode } from './schema-slim.js';
 import { presentFailure, presentSuccess } from './present.js';
-import { assertDiscovery, assertToolset, TOOL_GROUPS, TOOL_GROUP_NAMES, TOOL_GROUP_SUMMARY, toolListed, toolVisible } from './toolsets.js';
+import { assertDiscovery, assertToolset, type Toolset, TOOL_GROUPS, TOOL_GROUP_NAMES, TOOL_GROUP_SUMMARY, toolListed, toolVisible } from './toolsets.js';
 
 const profileTexts = z.object({ machine_en: z.string().min(1), human_cs: z.string().min(1) });
 const languagePolicy = z.object({ user_language: z.string().min(2).max(16), internal_language: z.string().min(2).max(16), agent_language: z.string().min(2).max(16) }).strict();
@@ -27,8 +27,8 @@ const output=z.object({ok:z.boolean(),data:z.unknown().optional(),error:z.object
 const groupInput=z.object({group:z.enum(['aliases','maintenance','agents','neural']).optional(),enable:z.boolean().default(false)}).strict();
 class WithExtras{constructor(readonly data:unknown,readonly extras:Record<string,unknown>){}}
 
-export function createMemoryMcpServer(s:Services):McpServer{
- const toolset=assertToolset(s.config.toolset);
+export function createMemoryMcpServer(s:Services,toolsetOverride?:Toolset):McpServer{
+ const toolset=toolsetOverride??assertToolset(s.config.toolset);
  const discovery=assertDiscovery(s.config.tool_discovery);
  const schemaMode:SchemaAdvertiseMode=s.config.verbose_schema===true?'verbose':'compact';
  const responseMode:ResponseMode=s.config.response==='full'?'full':'compact';

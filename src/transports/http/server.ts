@@ -4,6 +4,7 @@ import { createMcpExpressApp } from '@modelcontextprotocol/express';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMemoryMcpServer } from '../mcp/server.js';
+import { TOOLSETS, assertToolset, type Toolset } from '../mcp/toolsets.js';
 import type { Services } from '../../composition.js';
 import { MemoryError } from '../../domain/errors.js';
 import type { CorrectClaimInput } from '../../application/graph-service.js';
@@ -23,9 +24,25 @@ export function createHttpApp(s:Services){
  const expensive=createRateGate(requestsPerMinute());
  app.get('/healthz',(_req,res)=>res.json({ok:true,name:s.config.name}));
  app.get('/readyz',async(_req,res)=>{try{await stat(s.config.vault_root);res.json({ok:true});}catch{res.status(503).json({ok:false,error:{code:'NOT_READY',message:'Vault is not accessible'}});}});
- const mcp=createMcpHandler(()=>createMemoryMcpServer(s),{legacy:'stateless',responseMode:'auto',onerror:e=>process.stderr.write(`${e.message}\n`)});
- const nodeMcp=toNodeHandler(mcp);
- app.all('/mcp',auth,(req,res,next)=>{void nodeMcp(req,res,req.body).catch(next);});
+ // One handler per tool catalog, built on first use. The default catalog comes from config; ?toolset= picks another one.
+ const nodeHandlers=new Map<Toolset,ReturnType<typeof toNodeHandler>>();
+ const nodeHandlerFor=(toolset:Toolset)=>{
+  let handler=nodeHandlers.get(toolset);
+  if(!handler){
+   handler=toNodeHandler(createMcpHandler(()=>createMemoryMcpServer(s,toolset),{legacy:'stateless',responseMode:'auto',onerror:e=>process.stderr.write(`${e.message}\n`)}));
+   nodeHandlers.set(toolset,handler);
+  }
+  return handler;
+ };
+ app.all('/mcp',auth,(req,res,next)=>{
+  const requested=req.query.toolset;
+  if(requested!==undefined&&(typeof requested!=='string'||!(TOOLSETS as readonly string[]).includes(requested))){
+   res.status(400).json({ok:false,error:{code:'VALIDATION_ERROR',message:'toolset must be minimal, standard, or full'}});
+   return;
+  }
+  const toolset:Toolset=(requested as Toolset|undefined)??assertToolset(s.config.toolset);
+  void nodeHandlerFor(toolset)(req,res,req.body).catch(next);
+ });
  app.post('/api/v1/memory',auth,asyncRoute(async(req,res)=>res.status(201).json(await s.memory.create(req.body,req.header('x-client-id')))));
  app.get('/api/v1/memory/:id',auth,asyncRoute(async(req,res)=>res.json(await s.memory.get(String(req.params.id)))));
  app.get('/api/v1/search',auth,asyncRoute(async(req,res)=>{
