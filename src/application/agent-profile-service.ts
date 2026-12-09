@@ -159,10 +159,7 @@ export class AgentProfileService {
 
   async roles(agentId: string): Promise<Array<{ en: Entity; cs: Entity }>> {
     const en = (await this.memory.search({ types: ['agent_role'], limit: 200 })).filter(e => e.metadata.agent_id === agentId);
-    return Promise.all(en.map(async (entity) => ({
-      en: entity,
-      cs: (await this.component(agentId, 'agent_role_cs', `role:${entity.metadata.role_id as string}`, true)).cs,
-    })));
+    return Promise.all(en.map(async (entity) => ({ en: entity, cs: await this.translationFor(entity) })));
   }
 
   async role(agentId: string, roleId: string): Promise<unknown> {
@@ -268,6 +265,7 @@ export class AgentProfileService {
     catch {
       issues.push({ code: 'INVALID_DEFAULT_ROLE', message: 'Default role does not exist' });
     }
+    for (const issue of await this.duplicateActiveComponents(agentId)) issues.push(issue);
     const translation = await this.translationStatus(agentId) as { issues: Array<{ component?: string | undefined; code: string; message: string }> };
     for (const issue of translation.issues) issues.push(issue);
     return { agent_id: agentId, valid: issues.length === 0, issues };
@@ -278,14 +276,36 @@ export class AgentProfileService {
   }
   private async component(agentId: string, type: string, key: string, allowTypeAsCanonical = false): Promise<ComponentPair> {
     const canonicalType = allowTypeAsCanonical ? type.replace(/_cs$/, '') : type;
-    const en = (await this.memory.search({ types: [canonicalType], limit: 200 }))
-      .find(e => e.metadata.agent_id === agentId && e.metadata.component_key === key);
+    const en = preferActive(await this.candidates(canonicalType, agentId, key))[0];
     if (!en) throw new MemoryError('NOT_FOUND', `Profile component not found: ${agentId}/${key}`);
-    const csType = `${canonicalType}_cs`;
-    const cs = (await this.memory.search({ types: [csType], limit: 200 }))
-      .find(e => e.metadata.agent_id === agentId && e.metadata.component_key === key);
+    return { en, cs: await this.translationFor(en) };
+  }
+  private async candidates(type: string, agentId: string, key: string): Promise<Entity[]> {
+    return (await this.memory.search({ types: [type], limit: 200 }))
+      .filter(e => e.metadata.agent_id === agentId && e.metadata.component_key === key);
+  }
+  /** The Czech record paired with this exact English record, not merely one with the same key. */
+  private async translationFor(en: Entity): Promise<Entity> {
+    const agentId = String(en.metadata.agent_id), key = String(en.metadata.component_key);
+    const pool = preferActive(await this.candidates(`${en.metadata.type}_cs`, agentId, key));
+    const cs = pool.find(c => c.metadata.canonical_hash === en.metadata.canonical_hash && c.metadata.translation_version === en.metadata.component_version) ?? pool[0];
     if (!cs) throw new MemoryError('NOT_FOUND', `Czech profile representation not found: ${agentId}/${key}`);
-    return { en, cs };
+    return cs;
+  }
+  private async duplicateActiveComponents(agentId: string): Promise<Array<{ code: string; message: string }>> {
+    const issues: Array<{ code: string; message: string }> = [];
+    for (const type of ['agent_identity', 'agent_identity_cs', 'agent_soul', 'agent_soul_cs', 'agent_role', 'agent_role_cs']) {
+      const byKey = new Map<string, string[]>();
+      for (const e of await this.memory.search({ types: [type], limit: 200 })) {
+        if (e.metadata.agent_id !== agentId || isArchived(e)) continue;
+        const key = String(e.metadata.component_key);
+        byKey.set(key, [...(byKey.get(key) ?? []), e.metadata.id]);
+      }
+      for (const [key, ids] of byKey)
+        if (ids.length > 1)
+          issues.push({ code: 'DUPLICATE_ACTIVE_COMPONENT', message: `${ids.length} active ${type} records for ${key} (${ids.join(', ')}); archive the stale ones` });
+    }
+    return issues;
   }
   private async createPair(type: string, key: string, agentId: string, title: string, texts: ProfileTexts, extra: Record<string, unknown>, client?: string): Promise<ComponentPair> {
     const version = 1;
@@ -330,6 +350,20 @@ export class AgentProfileService {
       if (!LANG.test(String(language))) throw new MemoryError('VALIDATION_ERROR', `Invalid ${key}: ${String(language)}`);
   }
   private texts(input: ProfileTexts): ProfileTexts { return { machine_en: input.machine_en, human_cs: input.human_cs }; }
+}
+
+const isArchived = (entity: Entity): boolean => entity.metadata.status === 'archived';
+
+/**
+ * Orders profile records for selection: active records before archived ones,
+ * then the most recently updated, then by id. Archiving bumps updated_at, so
+ * without the status check archiving a stale Soul would make it live again.
+ * Archived records are used only when no active one exists.
+ */
+function preferActive(rows: Entity[]): Entity[] {
+  const active = rows.filter(entity => !isArchived(entity));
+  return [...(active.length ? active : rows)].sort((a, b) =>
+    b.metadata.updated_at.localeCompare(a.metadata.updated_at) || a.metadata.id.localeCompare(b.metadata.id));
 }
 
 function toRepresentation(en: Entity, cs: Entity): ProfileRepresentation {
