@@ -174,3 +174,20 @@ describe('response budget', () => {
     expect(Array.from(fitted.content).at(-1)).toBe('…');
   });
 });
+
+describe('agent_bootstrap is not clipped to the compact budget', () => {
+  it('returns the whole machine_context for a Soul longer than the compact ceiling', async () => {
+    const { services } = await setup();
+    const soul = `${'Keep the long Soul intact across the response budget. '.repeat(240)}SOUL_TAIL`;
+    expect(soul.length).toBeGreaterThan(12_000);
+    await services.agents.create({ agent_id: 'heliet', name: 'Heliet', machine_en: 'You are Heliet.', human_cs: 'Jsi Heliet.', soul: { machine_en: soul, human_cs: 'Dlouhá soul.' } });
+    const client = await connect(services);
+    const boot = envelope(await client.callTool({ name: 'agent_bootstrap', arguments: { agent_id: 'heliet' } }));
+    expect(boot.body.data._truncated).toBeUndefined();
+    const context = String(boot.body.data.machine_context);
+    expect(context).toContain('SOUL_TAIL');
+    expect(context).toContain('ACTIVE ROLE (general)');
+    expect(context).toContain('LANGUAGE POLICY');
+    await client.close();
+  });
+});

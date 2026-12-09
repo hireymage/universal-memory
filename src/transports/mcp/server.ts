@@ -26,6 +26,12 @@ const scope=z.discriminatedUnion('kind',[
 const output=z.object({ok:z.boolean(),data:z.unknown().optional(),error:z.object({code:z.string(),message:z.string(),details:z.unknown().optional()}).optional(),from:z.string().optional(),to:z.string().optional(),calendar:z.unknown().optional(),meta:z.object({api_version:z.literal('1'),request_id:z.string()}).optional()});
 const groupInput=z.object({group:z.enum(['aliases','maintenance','agents','neural']).optional(),enable:z.boolean().default(false)}).strict();
 class WithExtras{constructor(readonly data:unknown,readonly extras:Record<string,unknown>){}}
+/**
+ * Tools whose contract is the whole text: no compaction, and the larger raw ceiling.
+ * agent_bootstrap must deliver the full machine_context; clipped to the compact budget,
+ * a long Soul would arrive as the first few hundred characters of the identity.
+ */
+const RAW_TOOLS=new Set(['retrieve_context','agent_bootstrap']);
 
 export function createMemoryMcpServer(s:Services,toolsetOverride?:Toolset):McpServer{
  const toolset=toolsetOverride??assertToolset(s.config.toolset);
@@ -40,7 +46,7 @@ export function createMemoryMcpServer(s:Services,toolsetOverride?:Toolset):McpSe
  const deliver=(data:unknown,input:unknown,name:string)=>{
   const extras=data instanceof WithExtras?data.extras:undefined;
   const body=data instanceof WithExtras?data.data:data;
-  return presentSuccess(body,{mode:responseMode,detail:isDetail(input),raw:name==='retrieve_context',vaultRoot:s.config.vault_root,duplicate:responseMode==='full'||advertiseOutput,extras});
+  return presentSuccess(body,{mode:responseMode,detail:isDetail(input),raw:RAW_TOOLS.has(name),vaultRoot:s.config.vault_root,duplicate:responseMode==='full'||advertiseOutput,extras});
  };
  const fail=(error:unknown)=>{const known=error instanceof MemoryError;return presentFailure({code:known?error.code:'INTERNAL_ERROR',message:error instanceof Error?error.message:String(error),...(known&&error.details!==undefined?{details:error.details}:{})},{mode:responseMode,vaultRoot:s.config.vault_root,duplicate:responseMode==='full'||advertiseOutput});};
  const tool=<T extends z.ZodType>(name:string,description:string,inputSchema:T,handler:(input:z.infer<T>)=>Promise<unknown>)=>{

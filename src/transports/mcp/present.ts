@@ -4,7 +4,7 @@ import { oneSentence } from '../../domain/snippet.js';
 
 /** Approximate ceiling for one compact tool result (JSON chars, o200k is ~4 chars/token). */
 export const RESPONSE_CHAR_BUDGET = 8_000;
-// Raw Markdown responses (retrieve_context) keep full bodies but still get a ceiling so one query cannot return megabytes.
+// Raw responses (retrieve_context, agent_bootstrap) keep full bodies but still get a ceiling so one call cannot return megabytes.
 export const RAW_RESPONSE_CHAR_BUDGET = 40_000;
 const COMPACT_CONTENT_CHARS = 480;
 
